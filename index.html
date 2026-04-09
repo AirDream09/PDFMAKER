@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>Echtmaß DIN A4 Editor</title>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto&family=Playfair+Display&family=Courier+Prime&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        :root { --panel: #2d2d2d; --accent: #3498db; }
+        body { font-family: 'Roboto', sans-serif; background: #1a1a1a; color: white; display: flex; flex-direction: column; align-items: center; margin: 0; padding: 10px; }
+        
+        #toolbar { background: var(--panel); padding: 15px; border-radius: 8px; display: flex; gap: 15px; flex-wrap: wrap; justify-content: center; margin-bottom: 20px; border: 1px solid #444; }
+        
+        /* Der Wrapper simuliert das Blatt Papier */
+        .canvas-wrapper { 
+            position: relative; 
+            background: white; 
+            box-shadow: 0 0 50px rgba(0,0,0,0.8); 
+            overflow: hidden;
+        }
+        
+        #grid-overlay { 
+            position: absolute; top:0; left:0; width:100%; height:100%; 
+            pointer-events: none; display: none; z-index: 10;
+            /* Ein Pixel-Genaues Raster für CM */
+            background-image: 
+                linear-gradient(to right, rgba(0,120,255,0.2) 1px, transparent 1px), 
+                linear-gradient(to bottom, rgba(0,120,255,0.2) 1px, transparent 1px);
+        }
+
+        .tool-group { display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: #aaa; }
+        button, select, input { padding: 8px; border-radius: 4px; border: none; background: #444; color: white; cursor: pointer; font-weight: bold; }
+        button:hover { background: #555; }
+        .active { background: var(--accent) !important; }
+        #fileInput { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="toolbar">
+    <div class="tool-group">Format
+        <select id="orientation" onchange="updateLayout()">
+            <option value="p">A4 Hoch (210x297mm)</option>
+            <option value="l">A4 Quer (297x210mm)</option>
+        </select>
+    </div>
+
+    <div class="tool-group">Raster (CM)
+        <select id="gridSize" onchange="updateGrid()">
+            <option value="0">Aus</option>
+            <option value="37.795">1.0 cm</option>
+            <option value="18.897">0.5 cm</option>
+        </select>
+    </div>
+
+    <div class="tool-group">Text / Schrift
+        <select id="fontFamily">
+            <option value="Arial">Arial</option>
+            <option value="'Playfair Display'">Serif</option>
+            <option value="'Courier Prime'">Typewriter</option>
+        </select>
+    </div>
+
+    <div style="display:flex; align-items:flex-end; gap:8px;">
+        <button onclick="addText()">+ Text</button>
+        <button id="drawBtn" onclick="toggleDrawMode()">Stift</button>
+        <input type="color" id="colorPicker" value="#000000">
+        <button onclick="document.getElementById('fileInput').click()" style="background:#6c5ce7">+ Bild</button>
+        <input type="file" id="fileInput" accept="image/*">
+        <button onclick="deleteSelected()" style="background:#d63031">Löschen</button>
+        <button onclick="exportPDF()" style="background:#00b894">PDF SPEICHERN</button>
+    </div>
+</div>
+
+<div class="canvas-wrapper" id="wrapper">
+    <div id="grid-overlay"></div>
+    <canvas id="c"></canvas>
+</div>
+
+<script>
+    // PRÄZISE DIN A4 WERTE BEI 96 DPI
+    // 210mm = 793.7px (gerundet 794)
+    // 297mm = 1122.5px (gerundet 1123)
+    const pxPerMM = 3.7795275591;
+    const a4w = 210 * pxPerMM;
+    const a4h = 297 * pxPerMM;
+
+    const canvas = new fabric.Canvas('c', { 
+        backgroundColor: '#ffffff',
+        width: a4w,
+        height: a4h
+    });
+
+    function updateLayout() {
+        const isP = document.getElementById('orientation').value === 'p';
+        const w = isP ? a4w : a4h;
+        const h = isP ? a4h : a4w;
+        
+        canvas.setDimensions({ width: w, height: h });
+        document.getElementById('wrapper').style.width = w + 'px';
+        document.getElementById('wrapper').style.height = h + 'px';
+        updateGrid();
+    }
+
+    function updateGrid() {
+        const val = document.getElementById('gridSize').value;
+        const grid = document.getElementById('grid-overlay');
+        if (val == "0") {
+            grid.style.display = 'none';
+        } else {
+            grid.style.display = 'block';
+            grid.style.backgroundSize = `${val}px ${val}px`;
+        }
+    }
+
+    function addText() {
+        canvas.isDrawingMode = false;
+        document.getElementById('drawBtn').classList.remove('active');
+        const t = new fabric.IText('Text hier...', { 
+            left: 50, top: 50, 
+            fontFamily: document.getElementById('fontFamily').value,
+            fill: document.getElementById('colorPicker').value 
+        });
+        canvas.add(t);
+    }
+
+    document.getElementById('fileInput').addEventListener('change', function(e) {
+        const reader = new FileReader();
+        reader.onload = function(f) {
+            fabric.Image.fromURL(f.target.result, (img) => {
+                img.scaleToWidth(200);
+                canvas.add(img);
+            });
+        };
+        reader.readAsDataURL(e.target.files[0]);
+    });
+
+    // Snapping Funktion für mathematische Korrektheit
+    canvas.on('object:moving', (options) => {
+        const gs = parseFloat(document.getElementById('gridSize').value);
+        if (gs > 0) {
+            options.target.set({
+                left: Math.round(options.target.left / gs) * gs,
+                top: Math.round(options.target.top / gs) * gs
+            });
+        }
+    });
+
+    function toggleDrawMode() {
+        canvas.isDrawingMode = !canvas.isDrawingMode;
+        document.getElementById('drawBtn').classList.toggle('active');
+        canvas.freeDrawingBrush.color = document.getElementById('colorPicker').value;
+        canvas.freeDrawingBrush.width = 2;
+    }
+
+    function deleteSelected() {
+        canvas.getActiveObjects().forEach(obj => canvas.remove(obj));
+        canvas.discardActiveObject().renderAll();
+    }
+
+    function exportPDF() {
+        const { jsPDF } = window.jspdf;
+        const orient = document.getElementById('orientation').value;
+        
+        // Erstellt das PDF exakt in A4 Millimetern
+        const pdf = new jsPDF(orient, 'mm', 'a4');
+        const imgData = canvas.toDataURL({ format: 'png', quality: 1.0 });
+        
+        const w = orient === 'p' ? 210 : 297;
+        const h = orient === 'p' ? 297 : 210;
+
+        pdf.addImage(imgData, 'PNG', 0, 0, w, h);
+        pdf.save("DINA4_Dokument.pdf");
+    }
+
+    updateLayout();
+</script>
+</body>
+</html>
